@@ -51,7 +51,9 @@
               "quickstart",
               "installation",
               "environment-setup",
-              "hi/quickstart"
+              "hi/quickstart",
+              "hi/installation",
+              "hi/environment-setup"
             ]
           },
           {

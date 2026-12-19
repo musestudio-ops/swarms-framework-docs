@@ -1,0 +1,487 @@
+---
+title: पर्यावरण सेटअप
+description: Swarms के लिए API कुंजियाँ, वर्कस्पेस डायरेक्टरी और पर्यावरण चर कॉन्फ़िगर करें
+---
+
+## अवलोकन
+
+Swarms का उपयोग शुरू करने से पहले, आपको आवश्यक API कुंजियों और सेटिंग्स के साथ अपना पर्यावरण कॉन्फ़िगर करना होगा। यह गाइड आपको अपने पर्यावरण चर और वर्कस्पेस डायरेक्टरी सेट करने की प्रक्रिया से ले जाएगी।
+
+<Note>
+  Swarms OpenAI, Anthropic, Groq और अन्य सहित कई LLM प्रदाताओं का समर्थन करता है। आपको केवल उन प्रदाताओं के लिए API कुंजियाँ कॉन्फ़िगर करने की आवश्यकता है जिनका आप उपयोग करने की योजना बना रहे हैं।
+</Note>
+
+## त्वरित सेटअप
+
+शुरू करने का सबसे तेज़ तरीका अपने प्रोजेक्ट रूट में एक `.env` फ़ाइल बनाना है:
+
+<Steps>
+  <Step title=".env फ़ाइल बनाएँ">
+    अपने प्रोजेक्ट की रूट डायरेक्टरी में `.env` नाम की फ़ाइल बनाएँ:
+
+    ```bash
+    touch .env
+    ```
+  </Step>
+
+  <Step title="अपनी API कुंजियाँ जोड़ें">
+    `.env` फ़ाइल में अपनी API कुंजियाँ जोड़ें:
+
+    ```bash
+    OPENAI_API_KEY="your-openai-api-key-here"
+    WORKSPACE_DIR="agent_workspace"
+    ANTHROPIC_API_KEY="your-anthropic-api-key-here"
+    GROQ_API_KEY="your-groq-api-key-here"
+    ```
+  </Step>
+
+  <Step title="सेटअप सत्यापित करें">
+    अपने पर्यावरण चर लोड और सत्यापित करें:
+
+    ```python
+    import os
+    from dotenv import load_dotenv
+
+    # पर्यावरण चर लोड करें
+    load_dotenv()
+
+    # सत्यापित करें कि API कुंजियाँ लोड हुई हैं
+    print(f"OpenAI API Key: {os.getenv('OPENAI_API_KEY')[:10]}...")
+    print(f"Workspace: {os.getenv('WORKSPACE_DIR')}")
+    ```
+  </Step>
+</Steps>
+
+## आवश्यक पर्यावरण चर
+
+### मुख्य कॉन्फ़िगरेशन
+
+<ParamField path="WORKSPACE_DIR" type="string" default="./agent_workspace">
+  वह डायरेक्टरी जहाँ एजेंट अपनी स्थिति, लॉग और ऑटोसेव फ़ाइलें संग्रहीत करते हैं। जब यह सेट नहीं होता है, तो `import swarms` इसे वर्तमान वर्किंग डायरेक्टरी के अंतर्गत `agent_workspace` पर सेट करता है। swarms इंपोर्ट करने से कोई फ़ाइल या डायरेक्टरी नहीं बनती है; डायरेक्टरी पहली बार तब बनती है जब कुछ उसमें लिखता है, जैसे `autosave=True` या `SWARMS_LOG_FILES=True`। यदि आपके द्वारा दिया गया पथ नहीं बनाया जा सकता है, तो Swarms विफल होने के बजाय चेतावनी लॉग करता है और उस डिफ़ॉल्ट पर वापस आ जाता है।
+
+  ```bash
+  WORKSPACE_DIR="agent_workspace"
+  ```
+</ParamField>
+
+<ParamField path="SWARMS_LLM_BACKEND" type="string" default="unset">
+  कौन सी लाइब्रेरी मॉडल कॉल करती है: `litellm` या `routehub`। जब सेट नहीं होता है, तो Swarms RouteHub का उपयोग करता है यदि वह इंस्टॉल है (`pip install "swarms[fast]"`) और अन्यथा LiteLLM का। कोई अन्य मान `ValueError` उठाता है, और एक ऐसी लाइब्रेरी का नाम लेना जो इंस्टॉल नहीं है `ImportError` उठाता है।
+
+  ```bash
+  SWARMS_LLM_BACKEND="litellm"
+  ```
+</ParamField>
+
+<ParamField path="SWARMS_LOG_FILES" type="bool" default="False">
+  `{WORKSPACE_DIR}/logs` में लॉग फ़ाइलें लिखें। डिफ़ॉल्ट रूप से बंद है, इसलिए Swarms कोई लॉग फ़ाइल नहीं लिखता जब तक आप इसे सेट न करें। `True`, `1`, `yes` और `on` इसे सक्षम करते हैं।
+</ParamField>
+
+<ParamField path="SWARMS_GLOBAL_LOGGER_ON" type="bool" default="True">
+  Swarms लॉगिंग के लिए मास्टर स्विच। इसे `False` पर सेट करने से प्रत्येक Swarms लॉग बंद हो जाता है: कंसोल पर कुछ भी प्रिंट नहीं होता और कोई लॉग फ़ाइल नहीं लिखी जाती, चाहे `SWARMS_LOG_FILES` कुछ भी कहे। आपके अपने Loguru कॉल काम करते रहते हैं। एक बार पढ़ा जाता है, जब `swarms` इंपोर्ट होता है।
+</ParamField>
+
+<ParamField path="SWARMS_STRICT_MODEL_CHECK" type="bool" default="False">
+  जब प्रत्येक एजेंट बनाया जाता है तो उसके मॉडल को मॉडल कैटलॉग के विरुद्ध जाँचें, और अज्ञात मॉडल, मॉडल की सीमा से ऊपर `max_tokens`, या फ़ंक्शन कॉलिंग के बिना मॉडल पर टूल के बारे में चेतावनी दें। केवल मान `true` (कोई भी केस) इसे सक्षम करता है।
+</ParamField>
+
+<ParamField path="SWARMS_TELEMETRY_ON" type="bool" default="False">
+  OpenTelemetry ट्रेसिंग, डिफ़ॉल्ट रूप से बंद। ऑप्ट इन करने के लिए इसे `True` पर सेट करें। अन्य `SWARMS_OTEL_*` चर [टेलीमेट्री](/deployment/telemetry) में वर्णित हैं।
+</ParamField>
+
+### ईमेल चैनल क्रेडेंशियल
+
+केवल तभी आवश्यक जब आप ईमेल [संचार चैनलों](/api/channels/overview) का उपयोग करते हैं:
+
+| चर | द्वारा उपयोग किया जाता है |
+|---|---|
+| `SMTP_USERNAME` | [`SmtpChannel`](/api/channels/smtp-channel) लॉगिन, जब `username` पास नहीं किया जाता है। `from_address` पर वापस आता है |
+| `SMTP_PASSWORD` | `SmtpChannel` पासवर्ड, जब `password` पास नहीं किया जाता है। Gmail के लिए, ऐप पासवर्ड का उपयोग करें |
+| `AGENTMAIL_API_KEY` | [`AgentMailChannel`](/api/channels/agentmail-channel), जब `api_key` पास नहीं किया जाता है |
+| `RESEND_API_KEY` | `AgentMailChannel(backend="resend")`, जब `api_key` पास नहीं किया जाता है। Full access आवश्यक है |
+
+### LLM प्रदाता API कुंजियाँ
+
+उन LLM प्रदाताओं के लिए API कुंजियाँ कॉन्फ़िगर करें जिनका आप उपयोग करना चाहते हैं:
+
+<ParamField path="OPENAI_API_KEY" type="string" required>
+  GPT मॉडलों (gpt-5.4, gpt-5.4-mini, आदि) का उपयोग करने के लिए आपकी OpenAI API कुंजी
+
+  **अपनी कुंजी प्राप्त करें:** [OpenAI API Keys](https://platform.openai.com/api-keys)
+
+  ```bash
+  OPENAI_API_KEY="sk-..."
+  ```
+</ParamField>
+
+<ParamField path="ANTHROPIC_API_KEY" type="string">
+  Claude मॉडलों (claude-sonnet-4-6, आदि) का उपयोग करने के लिए आपकी Anthropic API कुंजी
+
+  **अपनी कुंजी प्राप्त करें:** [Anthropic Console](https://console.anthropic.com/)
+
+  ```bash
+  ANTHROPIC_API_KEY="sk-ant-..."
+  ```
+</ParamField>
+
+<ParamField path="GROQ_API_KEY" type="string">
+  Groq के तेज़ LLM अनुमान का उपयोग करने के लिए आपकी Groq API कुंजी
+
+  **अपनी कुंजी प्राप्त करें:** [Groq Console](https://console.groq.com/)
+
+  ```bash
+  GROQ_API_KEY="gsk_..."
+  ```
+</ParamField>
+
+## संपूर्ण .env फ़ाइल उदाहरण
+
+यहाँ सभी समर्थित प्रदाताओं के साथ `.env` फ़ाइल का एक संपूर्ण उदाहरण है:
+
+```bash .env
+# मुख्य कॉन्फ़िगरेशन
+WORKSPACE_DIR="agent_workspace"
+
+# OpenAI
+OPENAI_API_KEY="sk-proj-..."
+
+# Anthropic
+ANTHROPIC_API_KEY="sk-ant-..."
+
+# Groq
+GROQ_API_KEY="gsk_..."
+
+# अतिरिक्त प्रदाता (वैकल्पिक)
+COHERE_API_KEY="your-cohere-key"
+DEEPSEEK_API_KEY="your-deepseek-key"
+OPENROUTER_API_KEY="your-openrouter-key"
+XAI_API_KEY="your-xai-key"
+
+# Swarms सेटिंग्स (वैकल्पिक)
+SWARMS_TELEMETRY_ON="False"      # OpenTelemetry ट्रेसिंग (डिफ़ॉल्ट रूप से बंद; ऑप्ट इन करने के लिए "true" सेट करें)
+SWARMS_LLM_BACKEND=""            # "litellm" या "routehub"; सेट न होने पर इंस्टॉल होने पर RouteHub चुनता है
+SWARMS_LOG_FILES="False"         # WORKSPACE_DIR/logs में लॉग फ़ाइलें लिखें
+SWARMS_GLOBAL_LOGGER_ON="True"   # False प्रत्येक Swarms लॉग बंद कर देता है
+SWARMS_STRICT_MODEL_CHECK="False" # अज्ञात मॉडलों और सीमा से ऊपर max_tokens के बारे में चेतावनी दें
+SWARMS_API_KEY="your-swarms-key" # केवल Swarms मार्केटप्लेस के लिए
+
+# ईमेल चैनल (वैकल्पिक)
+SMTP_USERNAME=""
+SMTP_PASSWORD=""
+AGENTMAIL_API_KEY=""
+RESEND_API_KEY=""
+```
+
+<Note>
+  प्रदाता कुंजियाँ LiteLLM द्वारा पढ़ी जाती हैं, इसलिए कोई भी चर जो LiteLLM किसी प्रदाता के लिए दस्तावेज़ करता है यहाँ काम करता है। Swarms की अपनी सेटिंग्स हैं `WORKSPACE_DIR`, `SWARMS_LLM_BACKEND`, `SWARMS_LOG_FILES`, `SWARMS_GLOBAL_LOGGER_ON`, `SWARMS_STRICT_MODEL_CHECK`, [टेलीमेट्री](/deployment/telemetry) में वर्णित टेलीमेट्री चर, ईमेल चैनल क्रेडेंशियल, और `SWARMS_API_KEY` ([मार्केटप्लेस](/integrations/marketplace) के लिए)। अन्य चर, जैसे `LOG_LEVEL` या `MAX_WORKERS`, Swarms द्वारा नहीं पढ़े जाते हैं।
+</Note>
+
+<Warning>
+  **सुरक्षा सर्वोत्तम प्रथाएँ:**
+  - अपनी `.env` फ़ाइल को कभी संस्करण नियंत्रण में कमिट न करें
+  - `.env` को अपनी `.gitignore` फ़ाइल में जोड़ें
+  - विकास और प्रोडक्शन के लिए विभिन्न API कुंजियों का उपयोग करें
+  - अपनी API कुंजियों को नियमित रूप से रोटेट करें
+</Warning>
+
+## वर्कस्पेस डायरेक्टरी सेटअप
+
+वर्कस्पेस डायरेक्टरी वह है जहाँ एजेंट अपनी स्थिति, लॉग और ऑटोसेव फ़ाइलें संग्रहीत करते हैं:
+
+### डिफ़ॉल्ट संरचना
+
+```
+agent_workspace/
+├── logs/                            # केवल SWARMS_LOG_FILES=True के साथ
+│   ├── swarms_YYYY-MM-DD.log        # संयुक्त लॉग, दैनिक रोटेट, 10 दिन रखा गया
+│   └── <module>.log                 # प्रति swarms मॉड्यूल एक फ़ाइल जो लॉग करता है, जैसे agent.log
+├── agents/
+│   ├── <AgentName>/MEMORY.md        # केवल persistent_memory=True के साथ
+│   └── <agent-name>-<id12>/         # एजेंट की अपनी डायरेक्टरी: सहेजी गई स्थिति, स्वायत्त-लूप फ़ाइलें
+└── swarms/
+    └── <ClassName>/<name>-<timestamp>/   # स्वार्म ऑटोसेव, जैसे conversation_history.json
+```
+
+डायरेक्टरी माँग पर बनाई जाती हैं, इसलिए आप केवल वही देखते हैं जिनका आपका कोड उपयोग करता है।
+
+<Tip>
+  एक `Conversation` जिसे आप बिना स्पष्ट `save_filepath` के सहेजते हैं, वर्तमान वर्किंग डायरेक्टरी के अंतर्गत `./conversations/` में लिखा जाता है, वर्कस्पेस में नहीं। एकमात्र चीज़ जो Swarms `~/.swarms/` के अंतर्गत रखता है वह MCP OAuth टोकन कैश है (`~/.swarms/mcp_auth/`)।
+</Tip>
+
+### कस्टम वर्कस्पेस कॉन्फ़िगरेशन
+
+आप वर्कस्पेस स्थान अनुकूलित कर सकते हैं:
+
+```python
+import os
+
+# WORKSPACE_DIR हर बार पढ़ा जाता है जब पथ की आवश्यकता होती है, इसलिए इंपोर्ट के बाद सेट करना भी काम करता है
+os.environ["WORKSPACE_DIR"] = "/path/to/custom/workspace"
+
+from swarms import Agent
+
+agent = Agent(model_name="gpt-5.4")
+```
+
+<Tip>
+  प्रोडक्शन पर्यावरण में पथ समाधान समस्याओं से बचने के लिए वर्कस्पेस डायरेक्टरी के लिए निरपेक्ष पथ का उपयोग करें।
+</Tip>
+
+<Note>
+  वर्कस्पेस डायरेक्टरी केवल `WORKSPACE_DIR` पर्यावरण चर के माध्यम से सेट की जा सकती है। `Agent` के पास कोई `workspace_dir` कंस्ट्रक्टर पैरामीटर नहीं है — वहाँ पास किया गया मान अनदेखा किया जाता है, और एजेंट हमेशा पर्यावरण से अपना वर्कस्पेस स्थान पढ़ता है। चर को अपने शेल में, `.env` में, या `import swarms` से पहले `os.environ` में सेट करें; इंपोर्ट के बाद इसे बदलने से एजेंट स्थिति या `MEMORY.md` नहीं हिलती है।
+</Note>
+
+## पर्यावरण चर लोड करना
+
+`import swarms` आपके लिए एक `.env` फ़ाइल लोड करता है। यह वर्तमान वर्किंग डायरेक्टरी से ऊपर की ओर निकटतम `.env` की खोज करता है और पर्यावरण में पहले से सेट चरों को ओवरराइड किए बिना उसे लोड करता है। नीचे दी गई विधियाँ कहीं और फ़ाइल लोड करने के लिए हैं, या इससे पहले कि swarms के अलावा कुछ और चर पढ़े।
+
+आपके पर्यावरण चर लोड करने के कई तरीके हैं:
+
+### विधि 1: python-dotenv का उपयोग करना (अनुशंसित)
+
+```python
+from dotenv import load_dotenv
+import os
+
+# .env फ़ाइल से लोड करें
+load_dotenv()
+
+# चर एक्सेस करें
+api_key = os.getenv("OPENAI_API_KEY")
+workspace = os.getenv("WORKSPACE_DIR", "agent_workspace")  # डिफ़ॉल्ट के साथ
+```
+
+### विधि 2: मैन्युअल लोडिंग
+
+```python
+import os
+
+# पर्यावरण चर सीधे सेट करें
+os.environ["OPENAI_API_KEY"] = "your-api-key"
+os.environ["WORKSPACE_DIR"] = "agent_workspace"
+```
+
+### विधि 3: सिस्टम पर्यावरण चर
+
+<Tabs>
+  <Tab title="Linux/macOS">
+    ```bash
+    # ~/.bashrc या ~/.zshrc में जोड़ें
+    export OPENAI_API_KEY="your-api-key"
+    export WORKSPACE_DIR="agent_workspace"
+
+    # शेल कॉन्फ़िगरेशन पुनः लोड करें
+    source ~/.bashrc
+    ```
+  </Tab>
+
+  <Tab title="Windows (PowerShell)">
+    ```powershell
+    # वर्तमान सत्र के लिए सेट करें
+    $env:OPENAI_API_KEY = "your-api-key"
+    $env:WORKSPACE_DIR = "agent_workspace"
+
+    # स्थायी रूप से सेट करें
+    [System.Environment]::SetEnvironmentVariable('OPENAI_API_KEY', 'your-api-key', 'User')
+    ```
+  </Tab>
+
+  <Tab title="Windows (CMD)">
+    ```cmd
+    # वर्तमान सत्र के लिए सेट करें
+    set OPENAI_API_KEY=your-api-key
+    set WORKSPACE_DIR=agent_workspace
+
+    # स्थायी रूप से सेट करें
+    setx OPENAI_API_KEY "your-api-key"
+    ```
+  </Tab>
+</Tabs>
+
+## API कुंजियाँ प्राप्त करना
+
+यहाँ बताया गया है कि प्रत्येक समर्थित प्रदाता के लिए API कुंजियाँ कहाँ से प्राप्त करें:
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" icon="openai" href="https://platform.openai.com/api-keys">
+    एक खाता बनाएँ और OpenAI प्लेटफ़ॉर्म से API कुंजियाँ उत्पन्न करें
+  </Card>
+
+  <Card title="Anthropic" icon="robot" href="https://console.anthropic.com/">
+    Anthropic Claude के लिए साइन अप करें और अपने कंसोल से अपनी API कुंजी प्राप्त करें
+  </Card>
+
+  <Card title="Groq" icon="bolt" href="https://console.groq.com/">
+    Groq के तेज़ अनुमान के लिए पंजीकरण करें और अपनी API कुंजी उत्पन्न करें
+  </Card>
+
+  <Card title="Cohere" icon="message" href="https://dashboard.cohere.com/api-keys">
+    एक Cohere खाता बनाएँ और अपनी API कुंजियाँ एक्सेस करें
+  </Card>
+
+  <Card title="DeepSeek" icon="brain" href="https://platform.deepseek.com/">
+    DeepSeek के लिए साइन अप करें और अपने API क्रेडेंशियल उत्पन्न करें
+  </Card>
+
+  <Card title="OpenRouter" icon="route" href="https://openrouter.ai/keys">
+    एक API कुंजी के साथ कई मॉडल एक्सेस करें
+  </Card>
+</CardGroup>
+
+## अपना सेटअप सत्यापित करना
+
+यह सत्यापित करने के लिए यह स्क्रिप्ट चलाएँ कि आपका पर्यावरण सही ढंग से कॉन्फ़िगर है:
+
+```python verify_setup.py
+import os
+from dotenv import load_dotenv
+from swarms import Agent
+
+# पर्यावरण चर लोड करें
+load_dotenv()
+
+def verify_setup():
+    """सत्यापित करें कि पर्यावरण सही ढंग से कॉन्फ़िगर है।"""
+
+    print("🔍 Verifying Swarms Environment Setup...\n")
+
+    # वर्कस्पेस डायरेक्टरी जाँचें
+    workspace = os.getenv("WORKSPACE_DIR", "agent_workspace")
+    print(f"✓ Workspace Directory: {workspace}")
+
+    # API कुंजियाँ जाँचें
+    providers = {
+        "OpenAI": "OPENAI_API_KEY",
+        "Anthropic": "ANTHROPIC_API_KEY",
+        "Groq": "GROQ_API_KEY",
+    }
+
+    configured_providers = []
+    for name, env_var in providers.items():
+        if os.getenv(env_var):
+            configured_providers.append(name)
+            print(f"✓ {name} API Key: Configured")
+        else:
+            print(f"✗ {name} API Key: Not configured")
+
+    print(f"\n✨ Setup complete! {len(configured_providers)} provider(s) configured.")
+
+    # एजेंट निर्माण का परीक्षण करें
+    if "OpenAI" in configured_providers:
+        print("\n🤖 Testing agent creation...")
+        try:
+            agent = Agent(
+                model_name="gpt-5.4",
+                max_loops=1,
+            )
+            response = agent.run("Say 'Setup verified!'")
+            print(f"✓ Agent test successful: {response[:50]}...")
+        except Exception as e:
+            print(f"✗ Agent test failed: {str(e)}")
+
+if __name__ == "__main__":
+    verify_setup()
+```
+
+सत्यापन स्क्रिप्ट चलाएँ:
+
+```bash
+python verify_setup.py
+```
+
+## पर्यावरण सर्वोत्तम प्रथाएँ
+
+<AccordionGroup>
+  <Accordion title="dev/prod के लिए विभिन्न पर्यावरण उपयोग करें">
+    विभिन्न पर्यावरणों के लिए अलग `.env` फ़ाइलें बनाएँ:
+
+    ```
+    .env.development
+    .env.production
+    .env.test
+    ```
+
+    उपयुक्त फ़ाइल लोड करें:
+
+    ```python
+    from dotenv import load_dotenv
+    import os
+
+    env = os.getenv("ENV", "development")
+    load_dotenv(f".env.{env}")
+    ```
+  </Accordion>
+
+  <Accordion title="आवश्यक चर सत्यापित करें">
+    हमेशा सत्यापित करें कि आवश्यक पर्यावरण चर सेट हैं:
+
+    ```python
+    import os
+
+    required_vars = ["OPENAI_API_KEY", "WORKSPACE_DIR"]
+    missing_vars = [var for var in required_vars if not os.getenv(var)]
+
+    if missing_vars:
+        raise EnvironmentError(
+            f"Missing required environment variables: {', '.join(missing_vars)}"
+        )
+    ```
+  </Accordion>
+
+  <Accordion title="प्रोडक्शन में सीक्रेट प्रबंधन उपयोग करें">
+    प्रोडक्शन परिनियोजन के लिए, उचित सीक्रेट प्रबंधन का उपयोग करें:
+
+    - **AWS:** AWS Secrets Manager या Parameter Store
+    - **Azure:** Azure Key Vault
+    - **GCP:** Google Secret Manager
+    - **Kubernetes:** Kubernetes Secrets
+    - **Docker:** Docker Secrets
+  </Accordion>
+
+  <Accordion title="API कुंजियाँ नियमित रूप से रोटेट करें">
+    - एक कुंजी रोटेशन शेड्यूल सेट करें (जैसे, हर 90 दिन)
+    - विसंगतियों के लिए API कुंजी उपयोग की निगरानी करें
+    - विभिन्न एप्लिकेशन के लिए अलग कुंजियों का उपयोग करें
+    - अप्रयुक्त या समझौता की गई कुंजियों को तुरंत रद्द करें
+  </Accordion>
+</AccordionGroup>
+
+## समस्या निवारण
+
+<AccordionGroup>
+  <Accordion title="पर्यावरण चर लोड नहीं हो रहे हैं">
+    1. सत्यापित करें कि `.env` फ़ाइल सही डायरेक्टरी में है
+    2. जाँचें कि आप चर एक्सेस करने से पहले `load_dotenv()` कॉल कर रहे हैं
+    3. सुनिश्चित करें कि `.env` फ़ाइल में कोई सिंटैक्स त्रुटि नहीं है
+    4. अपनी वर्तमान डायरेक्टरी सत्यापित करने के लिए `os.getcwd()` प्रिंट करने का प्रयास करें
+  </Accordion>
+
+  <Accordion title="API कुंजी प्रमाणीकरण त्रुटियाँ">
+    1. सत्यापित करें कि API कुंजी सही है (कोई अतिरिक्त स्पेस या उद्धरण नहीं)
+    2. जाँचें कि कुंजी के पास आवश्यक अनुमतियाँ हैं
+    3. सुनिश्चित करें कि कुंजी समाप्त नहीं हुई है या रद्द नहीं की गई है
+    4. प्रदाता के API के साथ कुंजी का सीधे परीक्षण करें
+  </Accordion>
+
+  <Accordion title="वर्कस्पेस डायरेक्टरी त्रुटियाँ">
+    1. सुनिश्चित करें कि डायरेक्टरी पथ मौजूद है या बनाया जा सकता है
+    2. फ़ाइल सिस्टम अनुमतियाँ जाँचें
+    3. निरपेक्ष पथ से बचने के लिए निरपेक्ष पथ का उपयोग करें
+    4. पर्याप्त डिस्क स्थान सत्यापित करें
+  </Accordion>
+</AccordionGroup>
+
+## अगले चरण
+
+<CardGroup cols={2}>
+  <Card title="त्वरित शुरुआत गाइड" icon="rocket" href="/quickstart">
+    अब जब आपका पर्यावरण कॉन्फ़िगर है तो अपना पहला एजेंट बनाएँ
+  </Card>
+
+  <Card title="मॉडल प्रदाता" icon="microchip" href="/integrations/model-providers">
+    सभी समर्थित LLM प्रदाताओं और उनका उपयोग कैसे करें, इसके बारे में जानें
+  </Card>
+</CardGroup>
+
+<Info>
+  पर्यावरण कॉन्फ़िगरेशन के बारे में अधिक विस्तृत जानकारी के लिए, [आधिकारिक दस्तावेज़](/environment-setup) देखें।
+</Info>
