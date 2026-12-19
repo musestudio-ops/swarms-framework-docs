@@ -1,0 +1,283 @@
+---
+title: त्वरित शुरुआत गाइड
+description: कुछ ही मिनटों में अपना पहला एजेंट और स्वार्म बनाएँ
+---
+
+## कुछ ही मिनटों में शुरुआत करें
+
+यह गाइड आपको Swarms का उपयोग करके अपना पहला स्वायत्त एजेंट और मल्टी-एजेंट स्वार्म बनाने की प्रक्रिया से ले जाएगी। इस ट्यूटोरियल के अंत तक आपके पास एक कार्यशील एजेंट होगा और आप समझेंगे कि कई एजेंटों को एक साथ काम करने के लिए कैसे संयोजित किया जाता है।
+
+<Note>
+  शुरुआत करने से पहले सुनिश्चित करें कि आपने [Swarms इंस्टॉल](/installation) किया है और अपना [पर्यावरण कॉन्फ़िगर](/environment-setup) किया है।
+</Note>
+
+## आपका पहला एजेंट
+
+एक **Agent** स्वार्म की मूलभूत निर्माण इकाई है — LLM + Tools + Memory द्वारा संचालित एक स्वायत्त इकाई।
+
+<Steps>
+  <Step title="Agent क्लास इंपोर्ट करें">
+    swarms पैकेज से `Agent` क्लास इंपोर्ट करके शुरुआत करें:
+
+    ```python
+    from swarms import Agent
+    ```
+  </Step>
+
+  <Step title="अपना एजेंट प्रारंभ करें">
+    बुनियादी कॉन्फ़िगरेशन के साथ एक नया एजेंट बनाएँ:
+
+    ```python
+    # एक नया एजेंट प्रारंभ करें
+    agent = Agent(
+        model_name="gpt-5.4",  # LLM निर्दिष्ट करें
+        max_loops="auto",          # इंटरैक्शन की संख्या तय करें
+        interactive=True,          # रीयल-टाइम फ़ीडबैक के लिए इंटरैक्टिव मोड सक्षम करें
+    )
+    ```
+
+    **मुख्य पैरामीटर:**
+    - `model_name`: उपयोग किया जाने वाला भाषा मॉडल (जैसे, "gpt-5.4", "claude-sonnet-4-6")
+    - `max_loops`: तर्क चक्रों की संख्या, या एजेंट को स्वयं योजना बनाने, कार्य करने और यह तय करने देने के लिए `"auto"` कि वह कब समाप्त हो गया है (देखें [स्वायत्त मोड](/agents/autonomous-mode))
+    - `interactive`: प्रत्येक प्रतिक्रिया के बाद आपसे फ़ॉलो-अप इनपुट माँगता है
+  </Step>
+
+  <Step title="अपना एजेंट चलाएँ">
+    अपने एजेंट के साथ एक कार्य निष्पादित करें:
+
+    ```python
+    # एजेंट को एक कार्य के साथ चलाएँ
+    response = agent.run(
+        "मल्टी-एजेंट सिस्टम का उपयोग करने के मुख्य लाभ क्या हैं?"
+    )
+    print(response)
+    ```
+  </Step>
+</Steps>
+
+<Accordion title="संपूर्ण कोड उदाहरण">
+  ```python
+  from swarms import Agent
+
+  # एक नया एजेंट प्रारंभ करें
+  agent = Agent(
+      model_name="gpt-5.4",  # LLM निर्दिष्ट करें
+      max_loops="auto",          # इंटरैक्शन की संख्या तय करें
+      interactive=True,          # रीयल-टाइम फ़ीडबैक के लिए इंटरैक्टिव मोड सक्षम करें
+  )
+
+  # एजेंट को एक कार्य के साथ चलाएँ
+  response = agent.run(
+      "मल्टी-एजेंट सिस्टम का उपयोग करने के मुख्य लाभ क्या हैं?"
+  )
+  print(response)
+  ```
+</Accordion>
+
+## आपका पहला स्वार्म: मल्टी-एजेंट सहयोग
+
+एक **Swarm** में कई एजेंट एक साथ काम करते हैं। आइए किसी ब्लॉग पोस्ट पर शोध करने और लिखने के लिए दो-एजेंट वर्कफ़्लो बनाएँ।
+
+<Steps>
+  <Step title="आवश्यक क्लास इंपोर्ट करें">
+    `Agent` और `SequentialWorkflow` दोनों इंपोर्ट करें:
+
+    ```python
+    from swarms import Agent, SequentialWorkflow
+    ```
+  </Step>
+
+  <Step title="विशेषज्ञ एजेंट बनाएँ">
+    विशिष्ट भूमिकाओं वाले दो एजेंट परिभाषित करें:
+
+    ```python
+    # एजेंट 1: शोधकर्ता
+    researcher = Agent(
+        agent_name="Researcher",
+        system_prompt="आपका काम दिए गए विषय पर शोध करना और एक विस्तृत सारांश प्रदान करना है।",
+        model_name="gpt-5.4",
+    )
+
+    # एजेंट 2: लेखक
+    writer = Agent(
+        agent_name="Writer",
+        system_prompt="आपका काम शोध सारांश को लेना और उस पर एक सुंदर, आकर्षक ब्लॉग पोस्ट लिखना है।",
+        model_name="gpt-5.4",
+    )
+    ```
+
+    <Note>
+      `system_prompt` प्रत्येक एजेंट की भूमिका और ज़िम्मेदारियाँ परिभाषित करता है। आप एजेंट से क्या करवाना चाहते हैं, इस बारे में स्पष्ट रहें।
+    </Note>
+  </Step>
+
+  <Step title="एक अनुक्रमिक वर्कफ़्लो बनाएँ">
+    एजेंटों को एक पाइपलाइन में जोड़ें जहाँ शोधकर्ता का आउटपुट लेखक के इनपुट में जाता है:
+
+    ```python
+    # एक अनुक्रमिक वर्कफ़्लो बनाएँ जहाँ शोधकर्ता का आउटपुट लेखक के इनपुट में जाता है
+    workflow = SequentialWorkflow(agents=[researcher, writer])
+    ```
+  </Step>
+
+  <Step title="वर्कफ़्लो चलाएँ">
+    वर्कफ़्लो को एक कार्य के साथ निष्पादित करें:
+
+    ```python
+    # वर्कफ़्लो को एक कार्य पर चलाएँ
+    final_post = workflow.run(
+        "कृत्रिम बुद्धिमत्ता का इतिहास और भविष्य"
+    )
+    print(final_post)
+    ```
+
+    वर्कफ़्लो यह करेगा:
+    1. कार्य को Researcher एजेंट को भेजेगा
+    2. Researcher विषय का विश्लेषण करेगा और सारांश प्रदान करेगा
+    3. Writer शोध प्राप्त करेगा और ब्लॉग पोस्ट बनाएगा
+    4. अंतिम ब्लॉग पोस्ट लौटाया जाएगा
+  </Step>
+</Steps>
+
+<Accordion title="संपूर्ण स्वार्म उदाहरण">
+  ```python
+  from swarms import Agent, SequentialWorkflow
+
+  # एजेंट 1: शोधकर्ता
+  researcher = Agent(
+      agent_name="Researcher",
+      system_prompt="आपका काम दिए गए विषय पर शोध करना और एक विस्तृत सारांश प्रदान करना है।",
+      model_name="gpt-5.4",
+  )
+
+  # एजेंट 2: लेखक
+  writer = Agent(
+      agent_name="Writer",
+      system_prompt="आपका काम शोध सारांश को लेना और उस पर एक सुंदर, आकर्षक ब्लॉग पोस्ट लिखना है।",
+      model_name="gpt-5.4",
+  )
+
+  # एक अनुक्रमिक वर्कफ़्लो बनाएँ जहाँ शोधकर्ता का आउटपुट लेखक के इनपुट में जाता है
+  workflow = SequentialWorkflow(agents=[researcher, writer])
+
+  # वर्कफ़्लो को एक कार्य पर चलाएँ
+  final_post = workflow.run(
+      "कृत्रिम बुद्धिमत्ता का इतिहास और भविष्य"
+  )
+  print(final_post)
+  ```
+</Accordion>
+
+## वर्कफ़्लो को समझना
+
+`SequentialWorkflow` एजेंटों को क्रम में निष्पादित करता है, एक ऐसी पाइपलाइन बनाता है जहाँ प्रत्येक एजेंट पिछले एजेंट के काम पर आगे बढ़ता है। यह इनके लिए आदर्श है:
+
+- **शोध → विश्लेषण → लेखन** वर्कफ़्लो
+- **डेटा संग्रह → प्रसंस्करण → रिपोर्टिंग** पाइपलाइन
+- **योजना → निष्पादन → समीक्षा** प्रक्रियाएँ
+- स्पष्ट अनुक्रमिक निर्भरताओं वाला कोई भी कार्य
+
+<Info>
+  इसके बजाय एजेंटों को समानांतर चलाना चाहते हैं? एक साथ निष्पादन के लिए [ConcurrentWorkflow](/architectures/concurrent-workflow) देखें।
+</Info>
+
+## आगे आप क्या कर सकते हैं
+
+<CardGroup cols={2}>
+  <Card title="अपने एजेंट में टूल जोड़ें" icon="wrench" href="/examples/agent-with-tools">
+    बाहरी टूल और API के साथ अपने एजेंट की क्षमताएँ बढ़ाएँ
+  </Card>
+
+  <Card title="मल्टी-एजेंट आर्किटेक्चर खोजें" icon="diagram-project" href="/architectures/overview">
+    HierarchicalSwarm, ConcurrentWorkflow, MixtureOfAgents और अन्य के बारे में जानें
+  </Card>
+
+  <Card title="विभिन्न मॉडल प्रदाता उपयोग करें" icon="microchip" href="/integrations/model-providers">
+    OpenAI, Anthropic, Groq, Cohere और अन्य LLM प्रदाताओं से जुड़ें
+  </Card>
+
+  <Card title="प्रोडक्शन एप्लिकेशन बनाएँ" icon="rocket" href="/deployment/production-best-practices">
+    त्रुटियाँ संभालें, लागत नियंत्रित करें और प्रोडक्शन में एजेंट स्केल करें
+  </Card>
+</CardGroup>
+
+## सामान्य उपयोग के मामले
+
+### एकल एजेंट उदाहरण
+
+```python
+# ग्राहक सहायता एजेंट
+customer_support = Agent(
+    agent_name="Customer-Support",
+    system_prompt="आप एक सहायक ग्राहक सहायता एजेंट हैं। ग्राहक पूछताछ का पेशेवर और सहानुभूतिपूर्ण उत्तर दें।",
+    model_name="gpt-5.4",
+    max_loops=1,
+)
+
+response = customer_support.run(
+    "मुझे अभी तक मेरा ऑर्डर नहीं मिला है। मुझे क्या करना चाहिए?"
+)
+```
+
+### मल्टी-एजेंट उदाहरण
+
+```python
+# वित्तीय विश्लेषण स्वार्म
+from swarms import Agent, ConcurrentWorkflow
+
+market_analyst = Agent(
+    agent_name="Market-Analyst",
+    system_prompt="बाज़ार रुझानों का विश्लेषण करें और अंतर्दृष्टि प्रदान करें।",
+    model_name="gpt-5.4",
+)
+
+financial_analyst = Agent(
+    agent_name="Financial-Analyst",
+    system_prompt="वित्तीय विश्लेषण और सिफ़ारिशें प्रदान करें।",
+    model_name="gpt-5.4",
+)
+
+risk_analyst = Agent(
+    agent_name="Risk-Analyst",
+    system_prompt="जोखिमों का आकलन करें और जोखिम प्रबंधन रणनीतियाँ प्रदान करें।",
+    model_name="gpt-5.4",
+)
+
+# सभी विश्लेषकों को एक साथ चलाएँ
+concurrent_workflow = ConcurrentWorkflow(
+    agents=[market_analyst, financial_analyst, risk_analyst]
+)
+
+results = concurrent_workflow.run(
+    "स्वास्थ्य सेवा उद्योग पर AI तकनीक के संभावित प्रभाव का विश्लेषण करें"
+)
+```
+
+## समस्या निवारण
+
+<AccordionGroup>
+  <Accordion title="एजेंट प्रतिक्रिया नहीं दे रहा है">
+    सुनिश्चित करें कि आपकी API कुंजियाँ आपकी `.env` फ़ाइल में सही ढंग से कॉन्फ़िगर हैं। विवरण के लिए [पर्यावरण सेटअप गाइड](/environment-setup) देखें।
+  </Accordion>
+
+  <Accordion title="मॉडल नहीं मिला त्रुटि">
+    सत्यापित करें कि आप एक मान्य मॉडल नाम का उपयोग कर रहे हैं। समर्थित मॉडलों के लिए [मॉडल प्रदाता दस्तावेज़](/integrations/model-providers) देखें।
+  </Accordion>
+
+  <Accordion title="दर सीमा त्रुटियाँ">
+    API कॉल कम करने के लिए `max_loops=1` का उपयोग करें। प्रत्येक एजेंट पहले से ही एक विफल LLM कॉल को `retry_attempts` बार पुनः प्रयास करता है (डिफ़ॉल्ट `3`); उसके बाद, `run()` आपके द्वारा कॉन्फ़िगर किए गए किसी भी `fallback_models` को आज़माता है और फिर `AgentLLMError` उठाता है। अपना बैकऑफ़ जोड़ने के लिए उसे कैच करें।
+  </Accordion>
+</AccordionGroup>
+
+## अगले चरण
+
+अब जब आपने अपना पहला एजेंट और स्वार्म बना लिया है, तो आप इसके लिए तैयार हैं:
+
+1. विशिष्ट सिस्टम प्रॉम्प्ट और कॉन्फ़िगरेशन के साथ **अपने एजेंट अनुकूलित करें**
+2. एजेंट क्षमताएँ बढ़ाने के लिए **टूल जोड़ें**
+3. HierarchicalSwarm और MixtureOfAgents जैसे **विभिन्न वर्कफ़्लो खोजें**
+4. उन्नत सुविधाओं के साथ **प्रोडक्शन एप्लिकेशन बनाएँ**
+
+<Info>
+  सहायता पाने, अपने प्रोजेक्ट साझा करने और अन्य Swarms डेवलपर्स से जुड़ने के लिए हमारे [Discord समुदाय](https://discord.gg/EamjgSaEQf) से जुड़ें!
+</Info>
