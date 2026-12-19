@@ -74,6 +74,7 @@
               "agents/dynamic-tools",
               "agents/agent-skills",
               "agents/structured-outputs",
+              "agents/structured-output-validation",
               "agents/prompt-caching",
               "agents/token-usage"
             ]

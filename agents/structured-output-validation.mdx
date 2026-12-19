@@ -1,0 +1,209 @@
+---
+title: 'Validate Structured Outputs'
+description: 'Repair, retry, and test structured agent output without calling a model'
+icon: 'shield-check'
+---
+
+[Structured Outputs](/agents/structured-outputs) shows how to ask an agent for schema-shaped data. This guide covers the step after the reply arrives: what you do when the reply does not validate, how you retry without hiding real failures, and how you test the whole path in CI with no API key and no network.
+
+The rule that runs through every pattern below is simple. A schema guides generation; only your code validates the result. Treat every model reply as untrusted input, the same way you treat a form submission.
+
+## The three failure shapes
+
+With a function-calling schema in `tools_list_dictionary` and `output_type="final"`, `agent.run()` can return three different shapes. Your validation code has to handle all three, in this order:
+
+1. **A plain string.** The model answered in text instead of calling the function. There is nothing to parse; retrying with a firmer instruction is the fix, not `json.loads`.
+2. **A list whose arguments are not valid JSON.** The model called the function but the `arguments` string is truncated or malformed. `json.loads` raises `json.JSONDecodeError`.
+3. **Valid JSON that fails your model.** The arguments parse, but a constraint fails: a `pattern`, a `gt=0`, a cross-field validator. Pydantic raises `ValidationError`, and its `errors()` list tells you exactly which field failed and why.
+
+With `output_schema` instead, shapes 2 and 3 collapse into one: `run()` raises `AgentOutputSchemaError`, and the exception carries `raw_output` (the reply) and `validation_error` (the Pydantic error). The model is not asked again, so recovery is your job in both paths.
+
+## Parse defensively, once
+
+Write one helper that turns a run result into a validated model or a typed failure. Every caller then shares the same checks, and your tests can target the helper directly:
+
+```python
+import json
+
+from pydantic import BaseModel, ValidationError
+
+
+class ParseFailure(Exception):
+    """The agent reply could not become a valid model instance."""
+
+    def __init__(self, reason: str, raw: object) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.raw = raw
+
+
+def parse_tool_result(result: object, model: type[BaseModel]) -> BaseModel:
+    if not isinstance(result, list) or not result:
+        raise ParseFailure("model answered in text, not a function call", result)
+    call = result[0].get("function", {}) if isinstance(result[0], dict) else {}
+    if call.get("name") != model.__name__:
+        raise ParseFailure(f"expected {model.__name__}, got {call.get('name')!r}", result)
+    try:
+        data = json.loads(call.get("arguments", ""))
+    except json.JSONDecodeError as error:
+        raise ParseFailure(f"arguments are not valid JSON: {error}", result) from error
+    try:
+        return model(**data)
+    except ValidationError as error:
+        raise ParseFailure(f"validation failed: {error.errors()}", result) from error
+```
+
+Three details matter here. First, the `isinstance` check comes before any indexing, so a text answer becomes a clean `ParseFailure` instead of a `TypeError` or a silent slice of a string. Second, the function name is checked against the model you asked for, which catches the multi-schema case where the model picked a different function than the caller expected. Third, the raw result rides along on the exception, so your retry prompt and your logs can quote exactly what the model sent.
+
+## Retry with the error, not around it
+
+A blind retry ("try again") wastes a call and often reproduces the same mistake. A useful retry shows the model its own failure: the field, the constraint, and the value it sent. `ValidationError.errors()` already contains all three:
+
+```python
+def run_validated(agent, task: str, model: type[BaseModel], max_attempts: int = 3):
+    prompt = task
+    for attempt in range(1, max_attempts + 1):
+        result = agent.run(prompt)
+        try:
+            return parse_tool_result(result, model)
+        except ParseFailure as failure:
+            if attempt == max_attempts:
+                raise
+            prompt = (
+                f"{task}\n\nYour previous reply was rejected: {failure.reason}. "
+                f"Call the {model.__name__} function again with corrected arguments. "
+                "Do not explain; only make the function call."
+            )
+    raise AssertionError("unreachable")
+```
+
+Keep `max_attempts` small. Two or three attempts fix the common cases (a missing field, a percentage sent as `1.4` instead of `140`, a date in the wrong format). Beyond that, the failure is usually structural: the schema asks for something the model cannot know, or a cross-field rule contradicts the task. More retries then burn tokens without changing the outcome. Log the final `ParseFailure` with its `raw` payload and fail the job loudly; a downstream system that receives a half-valid record is worse than one that receives an error.
+
+Two constraints on the retry loop:
+
+- **Do not retry deterministic rejections.** If the task itself asks for impossible data (expenses above revenue for a "profitable quarter"), every attempt fails the same validator. Cap attempts and surface the error to the caller.
+- **Do not repair by editing values.** Stripping code fences before `json.loads` is safe. Clamping `profit_margin` into range, inventing a missing field, or rounding `revenue` to satisfy `gt=0` fabricates data. If you repair, repair syntax only, and record that you did.
+
+## The `output_schema` path
+
+With `output_schema`, wrap `run()` the same way. `AgentOutputSchemaError` gives you the raw reply and the Pydantic error, so the retry prompt can quote both:
+
+```python
+from swarms import AgentOutputSchemaError
+
+
+def run_schema_validated(agent, task: str, max_attempts: int = 3):
+    prompt = task
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return agent.run(prompt)
+        except AgentOutputSchemaError as error:
+            if attempt == max_attempts:
+                raise
+            prompt = (
+                f"{task}\n\nYour previous reply did not validate: "
+                f"{error.validation_error}. Reply again with corrected values only."
+            )
+    raise AssertionError("unreachable")
+```
+
+Remember the two limits from [Structured Outputs](/agents/structured-outputs): `output_schema` cannot combine with `max_loops="auto"`, and the schema reaches the model through `response_format`, so the model must support native structured output. When either limit bites, use the function-calling path above.
+
+## Test without an API key
+
+Validation logic is ordinary Python, so test it with fixtures that imitate the three failure shapes. No agent, no network, no key:
+
+```python
+import json
+
+import pytest
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+from your_module import ParseFailure, parse_tool_result, run_validated
+
+
+class FinancialReport(BaseModel):
+    quarter: str = Field(pattern="^Q[1-4] 20[0-9]{2}$")
+    revenue: float = Field(gt=0)
+    expenses: float = Field(gt=0)
+    profit_margin: float = Field(ge=0, le=100)
+
+    @field_validator("expenses")
+    @classmethod
+    def expenses_less_than_revenue(cls, v, info):
+        revenue = info.data.get("revenue")
+        if revenue is not None and v >= revenue:
+            raise ValueError("expenses must be less than revenue")
+        return v
+
+
+def tool_result(arguments: dict, name: str = "FinancialReport") -> list:
+    return [{"id": "call_test", "type": "function",
+             "function": {"name": name, "arguments": json.dumps(arguments)}}]
+
+
+GOOD = {"quarter": "Q4 2026", "revenue": 100.0, "expenses": 60.0, "profit_margin": 40.0}
+
+
+def test_valid_reply_parses():
+    report = parse_tool_result(tool_result(GOOD), FinancialReport)
+    assert report.profit_margin == 40.0
+
+
+def test_text_answer_is_a_parse_failure():
+    with pytest.raises(ParseFailure, match="answered in text"):
+        parse_tool_result("Revenue was strong this quarter.", FinancialReport)
+
+
+def test_wrong_function_is_a_parse_failure():
+    with pytest.raises(ParseFailure, match="expected FinancialReport"):
+        parse_tool_result(tool_result(GOOD, name="Bug"), FinancialReport)
+
+
+def test_constraint_failure_names_the_field():
+    bad = {**GOOD, "expenses": 120.0}
+    with pytest.raises(ParseFailure, match="expenses"):
+        parse_tool_result(tool_result(bad), FinancialReport)
+```
+
+Run these in CI on every change. They pin the contract between your schema and your parser, and they catch the day someone renames a field in the model but not in the prompt. Add one fixture per validator you write: a cross-field rule with no failing fixture is a rule you have never seen fire.
+
+For an end-to-end check without a live model, stub the agent: an object with a `run()` method that returns your fixtures in sequence exercises `run_validated`, including the retry prompt, deterministically:
+
+```python
+class StubAgent:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.prompts = []
+
+    def run(self, task):
+        self.prompts.append(task)
+        return self.replies.pop(0)
+
+
+def test_retry_quotes_the_failure():
+    stub = StubAgent(["not a function call", tool_result(GOOD)])
+    report = run_validated(stub, "Report Q4.", FinancialReport)
+    assert report.revenue == 100.0
+    assert "rejected" in stub.prompts[1]
+```
+
+## Checklist
+
+- Check the result shape before indexing into it; a text answer is a normal outcome, not a crash.
+- Parse once, in one helper, and raise one typed failure that carries the raw reply.
+- Retry with the validator's own error text, at most two or three attempts.
+- Repair syntax if you must; never invent or clamp values to pass a constraint.
+- Keep a failing fixture for every validator, and run the suite with no API key in CI.
+- Log the final failure with its raw payload, then fail loudly.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Structured Outputs" icon="code" href="/agents/structured-outputs">
+    Schemas, output types, and function-calling basics
+  </Card>
+  <Card title="Agent Tools" icon="wrench" href="/agents/agent-tools">
+    Callable tools and how their output is summarized
+  </Card>
+</CardGroup>
