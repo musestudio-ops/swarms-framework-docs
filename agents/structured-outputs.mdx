@@ -478,11 +478,16 @@ result = agent.run(
     "Record it with the FinancialReport function."
 )
 
-try:
-    report = FinancialReport(**json.loads(result[0]["function"]["arguments"]))
-    print(report)
-except ValidationError as error:
-    print("The model's report failed validation:", error)
+if not isinstance(result, list) or not result:
+    print("The model answered in text:", result)
+else:
+    try:
+        report = FinancialReport(**json.loads(result[0]["function"]["arguments"]))
+        print(report)
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        print("The model's reply was not a valid function call:", error)
+    except ValidationError as error:
+        print("The model's report failed validation:", error)
 ```
 
 ### Enums and Choices
@@ -540,10 +545,16 @@ result = agent.run(
     """
 )
 
-bug = Bug(**json.loads(result[0]["function"]["arguments"]))
-
-print(f"Priority: {bug.priority.value}")
-print(f"Status: {bug.status.value}")
+if not isinstance(result, list) or not result:
+    print("The model answered in text:", result)
+else:
+    try:
+        bug = Bug(**json.loads(result[0]["function"]["arguments"]))
+    except (json.JSONDecodeError, KeyError, TypeError, ValidationError) as error:
+        print("The model's reply was not a valid Bug function call:", error)
+    else:
+        print(f"Priority: {bug.priority.value}")
+        print(f"Status: {bug.status.value}")
 ```
 
 ## Output Processing
