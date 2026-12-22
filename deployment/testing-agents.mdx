@@ -1,0 +1,240 @@
+---
+title: "Testing Agents and Swarms"
+description: "Test the deterministic parts of your Swarms application without an API key, then add small live checks for the model-dependent parts"
+icon: "flask"
+---
+
+An agent run mixes two kinds of behavior. Your tools, schemas, and workflow configuration are deterministic: the same input always produces the same output. The model's reply is not. A useful test suite treats those two halves differently. You test the deterministic half on every commit, with no API key and no network call. You test the model-dependent half with a small set of live checks that assert properties of the reply instead of its exact wording.
+
+This guide walks through both halves with `pytest`. The patterns apply to any test runner.
+
+## Split your tests into two layers
+
+| Layer | What it covers | Needs an API key | When it runs |
+| --- | --- | --- | --- |
+| Offline | Tool functions, output schemas, agent and workflow construction | No | Every commit |
+| Live | One real run per agent or workflow, output shape, token budget | Yes | Before a release, or on a schedule |
+
+Keeping the layers separate matters for cost and for signal. An offline failure means your code changed. A live failure can also mean the provider, the model, or your prompt changed. When both layers live in one suite, you cannot tell which kind of failure you are looking at.
+
+## Test your tools as plain functions
+
+Tools in Swarms are ordinary Python functions with type hints and a docstring. See [Agent Tools](/agents/agent-tools) for the requirements. Because a tool is a plain function, you test it by calling it directly. No agent and no model are involved.
+
+```python
+# tools.py
+def convert_temperature(celsius: float) -> float:
+    """
+    Convert a temperature from Celsius to Fahrenheit.
+
+    Args:
+        celsius: The temperature in degrees Celsius
+
+    Returns:
+        The temperature in degrees Fahrenheit
+    """
+    return celsius * 9 / 5 + 32
+```
+
+```python
+# test_tools.py
+from tools import convert_temperature
+
+
+def test_convert_temperature_freezing_point():
+    assert convert_temperature(0) == 32
+
+
+def test_convert_temperature_boiling_point():
+    assert convert_temperature(100) == 212
+```
+
+Test the failure paths too. If a tool calls an external API, inject or stub that call so the test stays offline, and assert what the tool returns or raises when the API fails. The model reads whatever your tool returns, so an error message your tool produces is part of your application's behavior. It deserves a test like any other return value.
+
+## Test agent construction
+
+Building an `Agent` validates your tool definitions. A parameter without a type hint raises `TypeError` at construction, and a missing docstring raises `ValueError`. That makes construction itself a cheap test: if your agents build, every tool schema is well-formed.
+
+```python
+# test_agents.py
+from swarms import Agent
+
+from tools import convert_temperature
+
+
+def build_weather_agent() -> Agent:
+    return Agent(
+        agent_name="Weather-Assistant",
+        model_name="gpt-5.4",
+        max_loops=1,
+        tools=[convert_temperature],
+    )
+
+
+def test_weather_agent_builds():
+    agent = build_weather_agent()
+    assert agent.agent_name == "Weather-Assistant"
+```
+
+Put agent construction behind small factory functions like `build_weather_agent()`. Your application code and your tests then build the agent the same way, so a configuration change is tested the moment it is made. Construction does not call the model, so these tests need no API key.
+
+## Test your output schemas offline
+
+When you pass a Pydantic model as `output_schema`, `agent.run()` returns a validated instance of that model, and raises `AgentOutputSchemaError` when the reply does not validate. See [Structured Outputs](/agents/structured-outputs) for the details. The schema is yours, so you can test it without a model by validating sample replies yourself.
+
+```python
+# schemas.py
+from pydantic import BaseModel, Field
+
+
+class Report(BaseModel):
+    title: str
+    score: float = Field(ge=0, le=10)
+```
+
+```python
+# test_schemas.py
+import pytest
+from pydantic import ValidationError
+
+from schemas import Report
+
+
+def test_report_accepts_a_valid_reply():
+    report = Report.model_validate_json('{"title": "Beta plan", "score": 7.5}')
+    assert report.score == 7.5
+
+
+def test_report_rejects_an_out_of_range_score():
+    with pytest.raises(ValidationError):
+        Report.model_validate_json('{"title": "Beta plan", "score": 42}')
+```
+
+Two schema details are worth a test of their own. First, `output_schema` cannot be combined with `max_loops="auto"`; setting both raises `ValueError` at construction, so a construction test catches that mistake before a run does. Second, the model is not asked again when validation fails, so your application code needs a path for `AgentOutputSchemaError`. Test that path by raising the error from a stub and asserting your handler's behavior.
+
+## Isolate test state
+
+Agents can write state, logs, and autosave files under `WORKSPACE_DIR`. Point it at a temporary directory in tests so runs do not share files with each other or with your development workspace. Set it before you import `swarms`, because some settings, such as `SWARMS_GLOBAL_LOGGER_ON`, are read once at import time. See [Environment Setup](/environment-setup) for the full list.
+
+```python
+# conftest.py
+import os
+import tempfile
+
+os.environ.setdefault(
+    "WORKSPACE_DIR", tempfile.mkdtemp(prefix="swarms-test-")
+)
+os.environ.setdefault("SWARMS_GLOBAL_LOGGER_ON", "False")
+```
+
+Turning the global logger off keeps test output readable. Your own logging calls still work.
+
+## Add live checks that assert properties, not wording
+
+A live test makes one real run and checks what must be true of any good reply. Exact-text assertions break whenever the model rephrases, so assert the shape instead: the schema fields, a value range, a required term, or the roles present in a workflow transcript.
+
+Mark live tests so the offline suite skips them when no key is present.
+
+```python
+# test_live.py
+import os
+
+import pytest
+from swarms import Agent
+
+from schemas import Report
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("OPENAI_API_KEY"),
+    reason="live tests need OPENAI_API_KEY",
+)
+
+
+def test_analyst_returns_a_valid_report():
+    agent = Agent(
+        agent_name="Analyst",
+        model_name="gpt-5.4",
+        max_loops=1,
+        output_schema=Report,
+    )
+    report = agent.run("Rate this plan: ship the beta on Friday.")
+    assert report.title
+    assert 0 <= report.score <= 10
+```
+
+Keep live runs small and repeatable. Set `max_loops=1` unless the loop itself is what you are testing, and set a low `temperature` when you want steadier replies. Note that a low temperature narrows variation; it does not make replies identical across runs or model versions.
+
+For a workflow, assert on the transcript. With `output_type="dict"`, a `SequentialWorkflow` run returns a list of message dicts with `role` and `content` keys, so you can check that every stage contributed before you check what any stage said. See [Sequential Workflow](/architectures/sequential-workflow).
+
+```python
+from swarms import Agent, SequentialWorkflow
+
+
+def test_pipeline_runs_every_stage():
+    researcher = Agent(
+        agent_name="Researcher",
+        system_prompt="Research the given topic and provide detailed information.",
+        model_name="gpt-5.4",
+        max_loops=1,
+    )
+    writer = Agent(
+        agent_name="Writer",
+        system_prompt="Transform research into an engaging article.",
+        model_name="gpt-5.4",
+        max_loops=1,
+    )
+    workflow = SequentialWorkflow(
+        agents=[researcher, writer],
+        max_loops=1,
+        output_type="dict",
+    )
+    messages = workflow.run("The impact of AI on healthcare")
+    contents = [message["content"] for message in messages]
+    assert all(contents)
+```
+
+Each `SequentialWorkflow` run starts from a fresh conversation, so a live test does not leak history into the next one.
+
+## Guard your token budget
+
+A prompt or workflow change can quietly double your cost. Assert a ceiling on `agent.usage`, which sums the token counts the provider reports for every call the agent made. Multi-agent structures expose the same `usage` property, summed over the agents they run. See [Token Usage](/agents/token-usage).
+
+```python
+def test_analyst_stays_within_budget():
+    agent = Agent(
+        agent_name="Analyst",
+        model_name="gpt-5.4",
+        max_loops=1,
+        output_schema=Report,
+    )
+    agent.run("Rate this plan: ship the beta on Friday.")
+    assert agent.usage["total_tokens"] < 2_000
+```
+
+Pick a ceiling with headroom above what you observe, then tighten it when a change is meant to save tokens. The point is to catch a regression, not to pin an exact count.
+
+## Keep a regression set of tasks
+
+Live checks are most valuable when they cover tasks your application actually receives. Keep a short list of representative tasks, including the awkward ones: empty input, very long input, and input in a language your users write in. Run the same list after every prompt, model, or workflow change, and record which tasks passed. A task that starts failing after a model upgrade is a finding, not a flaky test, until you have looked at the reply.
+
+When a live check fails, read the full reply before you change anything. The failure tells you which layer to fix: a schema error points at your schema or the model's structured-output support, a missing stage points at the workflow, and a valid but wrong answer points at the prompt or the model choice.
+
+## Checklist
+
+- Test every tool function directly, including its failure paths.
+- Build each agent and workflow in a test, so schema and configuration errors surface at construction.
+- Validate sample replies against your `output_schema` models offline.
+- Point `WORKSPACE_DIR` at a temporary directory before importing `swarms`.
+- Gate live tests on the presence of an API key, and keep them to one small run each.
+- Assert reply shape, value ranges, and transcript contents instead of exact wording.
+- Assert a token ceiling with `usage` so cost regressions fail loudly.
+- Re-run a fixed set of representative tasks after prompt, model, or workflow changes.
+
+## Related
+
+- [Agent Tools](/agents/agent-tools)
+- [Structured Outputs](/agents/structured-outputs)
+- [Sequential Workflow](/architectures/sequential-workflow)
+- [Token Usage](/agents/token-usage)
+- [Environment Setup](/environment-setup)
+- [Production Best Practices](/deployment/production-best-practices)
